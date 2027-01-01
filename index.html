@@ -25,7 +25,11 @@ dialog{width:min(440px,94vw);max-height:90vh;background:var(--bg);color:var(--tx
 #toast{position:fixed;right:14px;bottom:14px;z-index:9}#toast div{background:var(--ac);color:#fff;padding:10px 16px;border-radius:10px;margin-top:8px;max-width:320px}#toast .bad{background:#a82a3c}
 .auth{max-width:380px;margin:8vh auto;padding:24px}.auth .logo{width:90px;height:90px;font-size:32px}
 .sk{height:70px;border-radius:14px;background:var(--panel);animation:p 1s infinite alternate}@keyframes p{to{opacity:.3}}
-@media(max-width:760px){.app{display:block}aside{flex-direction:row;overflow-x:auto;border:0;border-bottom:1px solid var(--line);padding:8px}aside .brand{margin:0}aside .brand span{display:none}aside button{white-space:nowrap}main{padding:14px}.kids{margin-left:10px}.node{flex-wrap:wrap}.node .nm{flex-basis:60%}}
+.bar{display:flex;gap:10px;align-items:center;margin:6px 0}.bar span{width:110px}.bar i{height:10px;border-radius:9px;background:linear-gradient(90deg,var(--ac),var(--cy))}a{color:var(--cy)}
+.grid .card{border-top:2px solid var(--cy)}button{transition:border-color .2s,transform .1s}button:active{transform:scale(.97)}
+.accs{grid-template-columns:repeat(auto-fill,minmax(min(330px,100%),1fr))}.mail{font-size:16px;font-weight:800;color:var(--cy);overflow-wrap:anywhere}.secret{font-family:monospace;font-size:15px;overflow-wrap:anywhere}
+.card{box-shadow:0 12px 32px #0003}dialog[open]{animation:in .18s}@keyframes in{from{opacity:0;transform:translateY(8px)}}
+@media(max-width:760px){button,select,input{min-height:42px}.app{display:block}aside{flex-direction:row;overflow-x:auto;border:0;border-bottom:1px solid var(--line);padding:8px}aside .brand{margin:0}aside .brand span{display:none}aside button{white-space:nowrap}main{padding:14px}.kids{margin-left:10px}.node{flex-wrap:wrap}.node .nm{flex-basis:60%}}
 @media(prefers-reduced-motion:reduce){.sk{animation:none}}
 </style></head><body>
 <div id="app"><div class="auth"><div class="sk"></div></div></div><dialog id="dlg"></dialog><div id="toast"></div>
@@ -39,8 +43,6 @@ catch(e){$('#app').innerHTML='<div class="auth card">Could not load Firebase. Ch
 /* ===== FIREBASE CONFIGURATION (public web config, protected by security rules) ===== */
 const firebaseConfig={apiKey:"AIzaSyAtDq-3eLpI0kexjABmJkJ4yJtrbxdh4cc",authDomain:"rizka-produce-8c34e.firebaseapp.com",projectId:"rizka-produce-8c34e",storageBucket:"rizka-produce-8c34e.firebasestorage.app",messagingSenderId:"293528705231",appId:"1:293528705231:web:974733ae38b8f63e6a7fba"};
 
-/* Remove data left by the previous version of this app */
-try{indexedDB.deleteDatabase('rizka-company-manager')}catch{}
 
 const app=A.initializeApp(firebaseConfig),auth=A.getAuth(app),db=F.getFirestore(app);
 const TYPES=['company','division','department','category','subcategory'];
@@ -170,25 +172,47 @@ function unlock(){
   render();
  },has?'Unlock':'Create');
 }
+const shown=new Map(),health=new Map();
+let hideMail=false,favOnly=false;
+const where=id=>{const p=[];for(let c=get(id),n=0;c&&n<20;c=get(c.parent),n++)p.unshift(c.name);return p.join(' / ')||'No section'};
+const strength=p=>{const k=[/[a-z]/,/[A-Z]/,/\d/,/[^\w]/].filter(x=>x.test(p)).length;return p.length>=14&&k>=3?'Strong':p.length>=10&&k>=2?'Fair':'Weak'};
+const clip=(t,secret)=>navigator.clipboard.writeText(t).then(()=>{toast(secret?'Copied. Clipboard clears in 30 seconds if the browser allows.':'Copied.');if(secret)setTimeout(()=>navigator.clipboard.writeText('').catch(()=>{}),3e4)},()=>toast('Copy was blocked by the browser.',true));
 function accForm(id){
  if(!KEY)return unlock();
- const a=S.accounts.find(x=>x.id===id);
- dialog(a?'Edit email and password':'New email and password',`<label>Section<select name="item" required>${options(S.items,a?.item||sec,'Choose a section')}</select></label>
- <label>Name<input name="t" required maxlength="80" value="${esc(a?.title)}" placeholder="What is it for?"></label>
- <label>Email<input type="email" name="em" required maxlength="200" value="${esc(a?.email)}" autocomplete="off"></label>
- <label>Password${a?' (leave empty to keep it)':''}<input type="password" name="pw" maxlength="200" autocomplete="new-password" ${a?'':'required'}></label>`,async f=>{
-  const d={item:f.item.value,title:f.t.value.trim(),email:f.em.value.trim(),updated:Date.now()};
-  if(f.pw.value)d.pw=await enc(f.pw.value,KEY);
-  commit([['set',ref('accounts',id||newId('accounts')),d]],'Saved '+d.title);
+ const a=S.accounts.find(x=>x.id===id),inp=(label,name,val,more='')=>`<label>${label}<input name="${name}" maxlength="300" value="${esc(val)}" ${more}></label>`;
+ dialog(a?'Edit account':'New account',`<label>Company or department<select name="item" required>${options(S.items,a?.item||sec,'Choose')}</select></label>
+ ${inp('Account title','t',a?.title,'required')}${inp('Email or username','em',a?.email,'required autocomplete="off"')}
+ <label>Password${a?' (leave empty to keep it)':''}<input type="password" name="pw" maxlength="200" autocomplete="new-password" ${a?'':'required'}></label><small id="str"></small>
+ <div class="row"><button type="button" data-a="peek">Show or hide</button><button type="button" data-a="gen">Generate</button></div>
+ <label>Generated length<input type="number" name="len" min="8" max="64" value="18"></label>
+ <div class="row">${[['u','A-Z'],['l','a-z'],['n','0-9'],['s','!@#']].map(([n,t])=>`<label><input type="checkbox" name="${n}" checked style="width:auto"> ${t}</label>`).join('')}</div>
+ ${inp('Website','url',a?.url,'type="url" placeholder="https://"')}${inp('Phone (optional)','phone',a?.phone,'type="tel"')}${inp('Recovery email (optional)','rec',a?.recovery,'type="email"')}${inp('Tags, separated by commas','tags',a?.tags)}
+ <label>Description and notes (not encrypted)<textarea name="notes" maxlength="500" rows="3">${esc(a?.notes)}</textarea></label>`,async f=>{
+  const now=Date.now(),v=n=>f[n].value.trim();
+  const d={item:v('item'),title:v('t'),email:v('em'),url:v('url'),phone:v('phone'),recovery:v('rec'),tags:v('tags'),notes:v('notes'),updated:now,created:a?.created||a?.updated||now};
+  let changed=false;
+  if(f.pw.value){changed=!!a&&await dec(a.pw,KEY)!==f.pw.value;
+   if(changed)d.hist=[{...a.pw,t:a.pwAt||a.updated||now},...(a.hist||[])].slice(0,5);
+   if(!a||changed){d.pw=await enc(f.pw.value,KEY);d.pwAt=now}}
+  shown.delete(id);health.clear();
+  commit([['set',ref('accounts',id||newId('accounts')),d]],(changed?'Changed password for ':a?'Updated account ':'Created account ')+d.title);
  });
+ $('#dlg [name=pw]').oninput=e=>$('#str').textContent=e.target.value?'Strength: '+strength(e.target.value):'';
 }
-async function reveal(id,copy){
+async function checkHealth(){
  if(!KEY)return unlock();
- const a=S.accounts.find(x=>x.id===id);
- try{const p=await dec(a.pw,KEY);
-  if(copy){await navigator.clipboard.writeText(p);toast('Password copied.')}
-  else dialog(esc(a.title),`<label>Password<input readonly value="${esc(p)}"></label>`,()=>{},'Done')
- }catch{toast('Could not read this password.',true)}
+ const all=[];for(const a of S.accounts){try{all.push([a.id,await dec(a.pw,KEY)])}catch{}}
+ health.clear();let bad=0;
+ for(const[id,p]of all){const w=[strength(p)==='Weak'&&'Weak password',all.some(([o,x])=>o!==id&&x===p)&&'Reused password'].filter(Boolean);if(w.length){health.set(id,w.join(', '));bad++}}
+ render();toast(bad?bad+' account(s) need attention.':'No weak or reused passwords found.');
+}
+function search(){
+ if(!uid||$('#dlg').open)return;
+ dialog('Search everything','<input id="gs" type="search" placeholder="Company, email, title, website, tag" autocomplete="off"><div id="res"></div>',()=>{},'Done');
+ const row=(a,id,t,sub)=>`<div data-id="${id}"><button type="button" data-a="${a}" style="width:100%;text-align:left;margin-top:6px">${esc(t)}<br><small>${esc(sub)}</small></button></div>`;
+ $('#gs').oninput=e=>{const x=e.target.value.trim().toLowerCase(),has=t=>t.toLowerCase().includes(x);
+  $('#res').innerHTML=!x?'':[...S.items.filter(i=>has(i.name)).map(i=>row('goitem',i.id,i.name,i.type)),...S.accounts.filter(a=>has([a.title,a.email,a.url,a.tags].join(' '))).map(a=>row('goacc',a.id,a.title,a.email))].slice(0,20).join('')||'<p>No matches.</p>'};
+ $('#gs').focus();
 }
 
 /* Views */
@@ -198,28 +222,37 @@ const match=i=>(i.name+' '+i.type).toLowerCase().includes(q.toLowerCase());
 function nodes(p){return kids(p).filter(i=>!q||tree(i.id).some(match)).map(i=>{const k=kids(i.id).length,open=q||!closed.has(i.id);
  return `<div class="node" draggable="true" data-id="${i.id}" style="border-left-color:${esc(i.color)}"><button data-a="toggle" aria-label="Expand or collapse" ${k?'':'disabled'}>${k&&open?'▾':'▸'}</button>${pic(i.logo,i.name,i.color)}<div class="nm"><b>${esc(i.name)}</b><br><small>${esc(i.type)}${k?`, ${k} inside`:''}</small></div><button data-a="child">Add</button><button data-a="vault">Passwords</button><button data-a="edit">Edit</button><button data-a="dup">Duplicate</button><button class="bad" data-a="del">Delete</button></div>${open?`<div class="kids">${nodes(i.id)}</div>`:''}`}).join('')}
 const views={
-acc(){const l=S.accounts.filter(a=>(!sec||a.item===sec)&&(a.title+' '+a.email+' '+(get(a.item)?.name||'')).toLowerCase().includes(q.toLowerCase()));
- return `<div class="row card"><button class="pri" data-a="addacc">Add email and password</button><button data-a="lock">${KEY?'Lock':'Unlock'}</button><select id="sec" aria-label="Section">${options(S.items,sec,'All sections')}</select><input id="q" type="search" placeholder="Search name or email" value="${esc(q)}"></div>
- ${l.map(a=>`<div class="card" data-id="${a.id}"><b>${esc(a.title)}</b> <small>${esc(get(a.item)?.name||'No section')}</small><p>${esc(a.email)}</p><div class="row"><button data-a="show">Show password</button><button data-a="copy">Copy password</button><button data-a="eacc">Edit</button><button class="bad" data-a="dacc">Delete</button></div></div>`).join('')||empty('No emails or passwords saved here yet.')}`},
+acc(){const l=S.accounts.filter(a=>(!sec||a.item===sec)&&(!favOnly||a.fav)&&[a.title,a.email,a.url,a.tags,where(a.item)].join(' ').toLowerCase().includes(q.toLowerCase())).sort((a,b)=>!!b.fav-!!a.fav||a.title.localeCompare(b.title));
+ const b=(a,t,c='')=>`<button data-a="${a}" class="${c}">${t}</button>`,day=t=>t?new Date(t).toLocaleDateString():'unknown';
+ return `<div class="row card">${b('addacc','Add account','pri')}${b('lock',KEY?'Lock':'Unlock')}${b('health','Check passwords')}${b('hide',hideMail?'Show emails':'Hide emails')}${b('favs',favOnly?'Show all':'Favorites only')}<select id="sec" aria-label="Section">${options(S.items,sec,'All sections')}</select><input id="q" type="search" placeholder="Search title, email, website, tag, company" value="${esc(q)}"></div>
+ <div class="grid accs">${l.map(a=>`<div class="card" data-id="${a.id}"><h2>${a.fav?'★ ':''}${esc(a.title)}</h2><small>${esc(where(a.item))}</small>
+ <p class="mail">${hideMail?'••••••@••••':esc(a.email)}</p><p class="secret">${shown.has(a.id)?esc(shown.get(a.id)):'••••••••••'}</p>${health.has(a.id)?`<p class="bad">${health.get(a.id)}</p>`:''}
+ ${[a.phone&&'Phone: '+a.phone,a.recovery&&'Recovery: '+(hideMail?'hidden':a.recovery),a.tags&&'Tags: '+a.tags,a.notes].filter(Boolean).map(x=>`<div class="mut">${esc(x)}</div>`).join('')}
+ ${/^https?:\/\//i.test(a.url||'')?`<a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Open website</a>`:''}
+ <p><small>Created ${day(a.created||a.updated)}, updated ${day(a.updated)}</small></p>
+ <div class="row">${b('show',shown.has(a.id)?'🙈 Hide':'👁 Show')}${b('mail','Copy email')}${b('copy','Copy password')}${b('fav',a.fav?'Unfavorite':'Favorite')}${a.hist?.length?b('hist','History'):''}${b('eacc','Edit')}${b('dacc','Delete','bad')}</div></div>`).join('')}</div>${l.length?'':empty('No accounts match. Add one, or change the filters.')}`},
 dash(){const count=t=>S.items.filter(i=>i.type===t).length;
  const recent=[...S.items].sort((a,b)=>b.updated-a.updated).slice(0,6);
- return `<div class="grid">${[['Companies',count('company')],['Divisions',count('division')],['Departments',count('department')],['Categories',count('category')],['Subcategories',count('subcategory')],['Uploaded logos',S.logos.length]].map(([n,v])=>`<div class="card"><div class="num">${v}</div>${n}</div>`).join('')}</div>
+ return `<div class="grid">${[['Companies',count('company')],['Divisions',count('division')],['Departments',count('department')],['Categories',count('category')],['Subcategories',count('subcategory')],['Uploaded logos',S.logos.length],['Saved passwords',S.accounts.length]].map(([n,v])=>`<div class="card"><div class="num">${v}</div>${n}</div>`).join('')}</div>
+ ${S.items.length?`<div class="card"><h2>Items by type</h2>${TYPES.map(t=>`<div class="bar"><span>${t}</span><i style="width:${count(t)/S.items.length*70}%"></i>${count(t)}</div>`).join('')}</div>`:''}
  <div class="card row">${addBtn}<button data-a="upload">Upload logo</button><button data-go="tree">Open hierarchy</button></div>
  ${S.items.length?`<div class="card"><h2>Hierarchy overview</h2>${kids(null).map(i=>`<p class="row">${pic(i.logo,i.name,i.color)}<b>${esc(i.name)}</b><small>${tree(i.id).length-1} items inside</small></p>`).join('')}</div>
  <div class="card"><h2>Recently updated</h2>${recent.map(i=>`<div>${esc(i.name)} <small>${new Date(i.updated).toLocaleString()}</small></div>`).join('')}</div>`:empty('Your workspace is empty. Create your first company to begin.')}
+ <div class="card"><h2>Recently added accounts</h2>${[...S.accounts].sort((a,b)=>(b.created||b.updated)-(a.created||a.updated)).slice(0,5).map(a=>`<div>${esc(a.title)} <small>${esc(where(a.item))}</small></div>`).join('')||'<small>No accounts yet.</small>'}</div>
  <div class="card"><h2>Recent activity</h2>${S.activity.map(a=>`<div>${esc(a.m)} <small>${new Date(a.t).toLocaleString()}</small></div>`).join('')||'<small>No activity yet.</small>'}</div>`},
-tree(){return `<div class="row card">${addBtn}<button data-a="expand">Expand all</button><button data-a="collapse">Collapse all</button><input id="q" type="search" placeholder="Search by name or type" value="${esc(q)}"></div><small>Drag onto an item to nest it, or onto its top or bottom edge to reorder. On touch screens, use Edit to move.</small>${nodes(null)||empty(q?'No matches.':'No items yet.')}`},
+tree(){return `<div class="row card">${addBtn}<button data-a="expand">Expand all</button><button data-a="collapse">Collapse all</button><input id="q" type="search" placeholder="Search by name or type (Ctrl+K)" value="${esc(q)}"></div><small>Drag onto an item to nest it, or onto its top or bottom edge to reorder. On touch screens, use Edit to move.</small>${nodes(null)||empty(q?'No matches.':'No items yet.')}`},
 logos(){const l=S.logos.filter(x=>x.name.toLowerCase().includes(q.toLowerCase()));
  return `<div class="row card"><button class="pri" data-a="upload">Upload logo</button><input id="q" type="search" placeholder="Search logos" value="${esc(q)}"></div><div class="grid">${l.map(x=>`<div class="card" data-id="${x.id}"><img class="big" src="${safeImg(x.data)}" alt="${esc(x.name)}"><b>${esc(x.name)}</b><br><small>${+x.w} × ${+x.h}, ${Math.ceil(x.bytes/1024)} KB</small><div class="row"><button data-a="elogo">Edit or replace</button><button class="bad" data-a="dlogo">Delete</button></div></div>`).join('')}</div>${l.length?'':empty('No logos found.')}`},
 set(){return `<form class="card" id="prefs"><h2>Workspace</h2><label>Company name<input name="nm" maxlength="60" value="${esc(S.cfg.name||'RizKa')}"></label>
  <label>Main logo<select name="logo">${options(S.logos,S.cfg.logo,'rizka-logo.png (default)')}</select></label>
  <label>Theme<select name="theme"><option value="dark">Dark</option><option value="light" ${S.cfg.theme==='light'?'selected':''}>Light</option></select></label>
- <label>Accent color<input type="color" name="ac" value="${esc(S.cfg.ac||'#2d7dff')}"></label><button class="pri">Save settings</button></form>
+ <label>Accent color<input type="color" name="ac" value="${esc(S.cfg.ac||'#2d7dff')}"></label><label>Lock passwords after<select name="lock">${[1,5,15,30].map(n=>`<option value="${n}" ${(S.cfg.lock||5)===n?'selected':''}>${n} minutes</option>`).join('')}</select></label><button class="pri">Save settings</button></form>
  <div class="card"><h2>Connection</h2>Firebase project: ${firebaseConfig.projectId}<br>Status: ${status()}</div>
- <div class="card"><h2>Account</h2><p>${esc(auth.currentUser.email)}</p><div class="row"><button data-a="pw">Email a password reset</button><button data-a="out">Sign out</button></div></div>
- <div class="card"><h2>Data</h2><div class="row"><button data-a="export">Export backup (JSON)</button><button class="bad" data-a="reset">Reset workspace</button></div></div>`}
+ <div class="card"><h2>Account</h2><p>${esc(auth.currentUser.email)} (${auth.currentUser.emailVerified?'verified':'not verified'})</p><div class="row"><button data-a="chpw">Change password</button><button data-a="pw">Email a password reset</button>${auth.currentUser.emailVerified?'':'<button data-a="verify">Send verification email</button><button data-a="recheck">Refresh status</button>'}<button data-a="out">Sign out</button></div></div>
+ <div class="card"><h2>Data</h2><div class="row"><button data-a="export">Export backup (JSON)</button><button data-a="import">Restore backup</button><button class="bad" data-a="reset">Reset workspace</button></div></div>`}
 };
 function render(){
+ if(!KEY){shown.clear();health.clear()}
  if(!uid)return;
  if(S.got.size<6){$('#app').innerHTML='<div class="auth">'+'<div class="sk card"></div>'.repeat(3)+'</div>';return}
  if(page==='set'&&$('#prefs')?.contains(document.activeElement))return;
@@ -228,12 +261,52 @@ function render(){
  document.documentElement.style.setProperty('--ac',S.cfg.ac||'#2d7dff');
  document.title=name+' Company Manager';
  $('link[rel=icon]').href=safeImg(S.logos.find(l=>l.id===S.cfg.logo)?.data)||'rizka-logo.png';
- $('#app').innerHTML=`<div class="app"><aside><div class="brand">${brand()}<span>${esc(name)}</span></div>${Object.entries(NAV).map(([k,v])=>`<button data-go="${k}" class="${k===page?'on':''}">${v}</button>`).join('')}</aside><main><header><div class="row">${brand()}<h1>${NAV[page]}</h1></div><small id="sync" role="status">${status()}</small></header>${views[page]()}</main></div>`;
+ $('#app').innerHTML=`<div class="app"><aside><div class="brand">${brand()}<span>${esc(name)}</span></div>${Object.entries(NAV).map(([k,v])=>`<button data-go="${k}" class="${k===page?'on':''}">${v}</button>`).join('')}</aside><main><header><div class="row">${brand()}<h1>${NAV[page]}</h1></div><button data-a="search">Search (Ctrl+K)</button><small id="sync" role="status">${status()}</small></header>${views[page]()}</main></div>`;
  if(typing){const e=$('#q');e.focus();e.setSelectionRange(q.length,q.length)}
 }
 
+async function restore(file){
+ try{
+  const b=JSON.parse(await file.text());
+  if(!Array.isArray(b.items)||!Array.isArray(b.logos))throw Error('This is not a RizKa backup.');
+  const ops=[],pick=(o,keys)=>Object.fromEntries(keys.split(' ').filter(k=>o[k]!==undefined).map(k=>[k,o[k]]));
+  const add=(n,list,keys)=>list.forEach(o=>{if(!/^[\w-]+$/.test(o.id))throw Error('The backup has an invalid record.');ops.push(['set',ref(n,o.id),pick(o,keys)])});
+  add('items',b.items.filter(i=>typeof i.name==='string'&&TYPES.includes(i.type)),'name type parent color logo order updated');
+  add('logos',b.logos.filter(l=>safeImg(l.data)),'name data w h bytes');
+  const cur=(await F.getDocFromServer(vaultRef())).data(),old=b.vault?.salt?b.vault:null;
+  const canPw=old&&(!cur||cur.salt===old.salt);
+  if(canPw){if(!cur)ops.push(['set',vaultRef(),pick(old,'salt check')]);add('accounts',b.accounts||[],'item title email pw url notes updated created phone recovery tags fav hist pwAt')}
+  ask(`Restore ${b.items.length} items from this file? Records with the same ID are overwritten.${!canPw&&b.accounts?.length?' Saved passwords will be skipped because they use a different passphrase.':''}`,()=>commit(ops,'Backup restored'),'Restore');
+ }catch(e){toast('Restore failed. '+why(e),true)}
+}
+let idle;
+const arm=()=>{clearTimeout(idle);idle=setTimeout(()=>{if(KEY){KEY=null;$('#dlg').close();$('#dlg').innerHTML='';render();toast('Passwords locked after inactivity.')}},(S?.cfg.lock||5)*6e4)};
+['pointerdown','keydown'].forEach(n=>addEventListener(n,arm));arm();
+addEventListener('keydown',e=>{if(uid&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&!$('#dlg').open){e.preventDefault();search()}});
+
 const actions={
- vault:id=>{sec=id;page='acc';q='';render()},addacc:()=>accForm(),eacc:accForm,show:id=>reveal(id),copy:id=>reveal(id,true),
+
+ peek:()=>{const i=$('#dlg [name=pw]');i.type=i.type==='text'?'password':'text'},
+ health:checkHealth,search,hide:()=>{hideMail=!hideMail;render()},favs:()=>{favOnly=!favOnly;render()},
+ fav:id=>commit([['set',ref('accounts',id),{fav:!S.accounts.find(a=>a.id===id).fav}]]),
+ goitem:id=>{$('#dlg').close();page='tree';q=get(id).name;render()},
+ goacc:id=>{const a=S.accounts.find(x=>x.id===id);$('#dlg').close();page='acc';sec=a.item;favOnly=false;q=a.title;render()},
+ hist:async id=>{if(!KEY)return unlock();const a=S.accounts.find(x=>x.id===id),rows=await Promise.all(a.hist.map(async h=>`<p>${esc(await dec(h,KEY))}<br><small>set ${new Date(h.t).toLocaleString()}</small></p>`));dialog('Previous passwords',rows.join(''),()=>{},'Done')},
+ verify:()=>A.sendEmailVerification(auth.currentUser).then(()=>toast('Verification email sent.'),e=>toast(why(e),true)),
+ recheck:()=>auth.currentUser.reload().then(()=>{document.activeElement.blur();render()},e=>toast(why(e),true)),
+ chpw:()=>dialog('Change sign-in password','<label>Current password<input type="password" name="o" required autocomplete="current-password"></label><label>New password<input type="password" name="n" required minlength="8" autocomplete="new-password"></label>',async f=>{
+  try{const u=auth.currentUser;await A.reauthenticateWithCredential(u,A.EmailAuthProvider.credential(u.email,f.o.value));await A.updatePassword(u,f.n.value);toast('Sign-in password changed.')}catch(e){toast(why(e),true);return false}},'Change'),
+ gen:()=>{const f=$('#dlg form'),sets=[['u','ABCDEFGHJKLMNPQRSTUVWXYZ'],['l','abcdefghijkmnpqrstuvwxyz'],['n','23456789'],['s','!@#$%*?-_']].filter(([n])=>f[n].checked).map(x=>x[1]);
+  if(!sets.length)return toast('Choose at least one character type.',true);
+  const rnd=m=>crypto.getRandomValues(new Uint32Array(1))[0]%m,all=sets.join(''),out=sets.map(x=>x[rnd(x.length)]);
+  while(out.length<Math.min(64,Math.max(8,+f.len.value||18)))out.push(all[rnd(all.length)]);
+  for(let i=out.length-1;i;i--){const j=rnd(i+1);[out[i],out[j]]=[out[j],out[i]]}
+  f.pw.value=out.join('');f.pw.type='text';f.pw.dispatchEvent(new Event('input'))},
+ mail:id=>clip(S.accounts.find(a=>a.id===id).email),
+ show:async id=>{if(!KEY)return unlock();shown.has(id)?shown.delete(id):shown.set(id,await dec(S.accounts.find(a=>a.id===id).pw,KEY));render()},
+ copy:async id=>{if(!KEY)return unlock();clip(await dec(S.accounts.find(a=>a.id===id).pw,KEY),true)},
+ import:()=>{const i=document.createElement('input');i.type='file';i.accept='.json,application/json';i.onchange=()=>restore(i.files[0]);i.click()},
+ vault:id=>{sec=id;page='acc';q='';render()},addacc:()=>accForm(),eacc:accForm,
  lock:()=>{if(KEY){KEY=null;render()}else unlock()},
  dacc:id=>ask('Delete this saved email and password? This cannot be undone.',()=>commit([['del',ref('accounts',id)]],'Deleted an entry')),
  add:()=>itemForm(),child:id=>itemForm(null,id),edit:id=>itemForm(id),dup:duplicate,upload:()=>logoForm(),elogo:logoForm,
@@ -256,7 +329,7 @@ document.onclick=e=>{const go=e.target.closest('[data-go]'),b=e.target.closest('
  else if(b)actions[b.dataset.a](b.closest('[data-id]')?.dataset.id)};
 document.oninput=e=>{if(e.target.id==='sec'){sec=e.target.value;render()}if(e.target.id==='q'){q=e.target.value;render()}};
 document.addEventListener('submit',e=>{if(e.target.id!=='prefs')return;e.preventDefault();const f=e.target;document.activeElement.blur();
- commit([['set',cfgRef(),{name:f.nm.value.trim()||'RizKa',logo:f.logo.value||null,theme:f.theme.value,ac:f.ac.value}]],'Settings saved')});
+ commit([['set',cfgRef(),{name:f.nm.value.trim()||'RizKa',logo:f.logo.value||null,theme:f.theme.value,ac:f.ac.value,lock:+f.lock.value}]],'Settings saved')});
 const clear=()=>document.querySelectorAll('[class*=drop-]').forEach(n=>n.classList.remove('drop-in','drop-before','drop-after'));
 const zone=(e,n)=>{const r=n.getBoundingClientRect(),y=(e.clientY-r.top)/r.height;return y<.25?'before':y>.75?'after':'in'};
 document.ondragstart=e=>{const n=e.target.closest?.('.node');if(n){drag=n.dataset.id;e.dataTransfer.setData('text',drag)}};
