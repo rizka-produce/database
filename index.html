@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RizKa Company Manager</title><link rel="icon" href="rizka-logo.png">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07101f;--panel:#ffffff0b;--line:#ffffff1c;--tx:#e8f0ff;--mut:#91a3c4;--ac:#2d7dff;--cy:#22d3ee;color-scheme:dark}
+:root.light{--bg:#eef3fc;--panel:#ffffffd0;--line:#0b1b3a1f;--tx:#0b1b3a;--mut:#546685;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;font:14px/1.5 Manrope,system-ui,sans-serif;color:var(--tx);background:radial-gradient(900px 500px at 85% -10%,#2d7dff30,transparent),var(--bg)}
+h1,h2{margin:0;font-weight:800}h1{font-size:22px}h2{font-size:16px;margin-bottom:10px}
+button,input,select,textarea{font:inherit;color:inherit;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:8px 12px}
+button{cursor:pointer}button:hover{border-color:var(--cy)}.pri{background:linear-gradient(120deg,var(--ac),var(--cy));border:0;color:#03101f;font-weight:800}.bad{color:#ff7a8a}
+input,select,textarea{width:100%}select option{background:var(--bg)}label{display:block;margin:10px 0;color:var(--mut)}:focus-visible{outline:2px solid var(--cy)}
+.app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}aside{padding:18px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+aside button{text-align:left;border-color:transparent;background:none}aside button.on{background:#2d7dff2e;border-color:#2d7dff66}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;margin-bottom:14px}
+.logo{width:36px;height:36px;object-fit:contain;flex:none;border-radius:8px;display:inline-grid;place-items:center;font-weight:800}
+main{padding:24px;min-width:0}header,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;backdrop-filter:blur(14px);margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}.grid .card{margin:0}.num{font-size:30px;font-weight:800;color:var(--cy)}
+.node{display:flex;gap:8px;align-items:center;padding:8px;border:1px solid var(--line);border-left:4px solid;border-radius:10px;margin:6px 0}
+.node .nm{flex:1;min-width:0;overflow-wrap:anywhere}.node button{padding:3px 8px}.kids{margin-left:22px}small,.mut{color:var(--mut)}
+.drop-in{outline:2px dashed var(--cy)}.drop-before{box-shadow:0 -3px var(--cy)}.drop-after{box-shadow:0 3px var(--cy)}
+.big{width:100%;height:110px;object-fit:contain}.empty{text-align:center;padding:36px;color:var(--mut)}
+dialog{width:min(440px,94vw);max-height:90vh;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:16px}dialog::backdrop{background:#000a}
+#toast{position:fixed;right:14px;bottom:14px;z-index:9}#toast div{background:var(--ac);color:#fff;padding:10px 16px;border-radius:10px;margin-top:8px;max-width:320px}#toast .bad{background:#a82a3c}
+.auth{max-width:380px;margin:8vh auto;padding:24px}.auth .logo{width:90px;height:90px;font-size:32px}
+.sk{height:70px;border-radius:14px;background:var(--panel);animation:p 1s infinite alternate}@keyframes p{to{opacity:.3}}
+@media(max-width:760px){.app{display:block}aside{flex-direction:row;overflow-x:auto;border:0;border-bottom:1px solid var(--line);padding:8px}aside .brand{margin:0}aside .brand span{display:none}aside button{white-space:nowrap}main{padding:14px}.kids{margin-left:10px}.node{flex-wrap:wrap}.node .nm{flex-basis:60%}}
+@media(prefers-reduced-motion:reduce){.sk{animation:none}}
+</style></head><body>
+<div id="app"><div class="auth"><div class="sk"></div></div></div><dialog id="dlg"></dialog><div id="toast"></div>
+<script type="module">
+const V='https://www.gstatic.com/firebasejs/13.5.1/firebase-';
+const $=s=>document.querySelector(s);
+let A,F;
+try{[A,F]=await Promise.all([import(V+'app.js').then(async a=>({...a,...await import(V+'auth.js')})),import(V+'firestore.js')]);}
+catch(e){$('#app').innerHTML='<div class="auth card">Could not load Firebase. Check your internet connection and reload.</div>';throw e}
+
+/* ===== FIREBASE CONFIGURATION (public web config, protected by security rules) ===== */
+const firebaseConfig={apiKey:"AIzaSyAtDq-3eLpI0kexjABmJkJ4yJtrbxdh4cc",authDomain:"rizka-produce-8c34e.firebaseapp.com",projectId:"rizka-produce-8c34e",storageBucket:"rizka-produce-8c34e.firebasestorage.app",messagingSenderId:"293528705231",appId:"1:293528705231:web:974733ae38b8f63e6a7fba"};
+
+/* Remove data left by the previous version of this app */
+try{indexedDB.deleteDatabase('rizka-company-manager')}catch{}
+
+const app=A.initializeApp(firebaseConfig),auth=A.getAuth(app),db=F.getFirestore(app);
+const TYPES=['company','division','department','category','subcategory'];
+const NAV={dash:'Dashboard',tree:'Hierarchy',logos:'Logo library',set:'Settings'};
+let S,uid,unsub=[],page='dash',q='',pending=0,drag=null;
+const closed=new Set();
+const fresh=()=>({items:[],logos:[],activity:[],cfg:{},got:new Set()});
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const col=n=>F.collection(db,'users',uid,n),ref=(n,id)=>F.doc(db,'users',uid,n,id),newId=n=>F.doc(col(n)).id,cfgRef=()=>ref('meta','settings');
+const toast=(m,bad)=>{const d=document.createElement('div');d.textContent=m;if(bad)d.className='bad';$('#toast').append(d);setTimeout(()=>d.remove(),4500)};
+const why=e=>({'auth/invalid-credential':'Wrong email or password.','auth/email-already-in-use':'That email already has an account.','auth/weak-password':'Use a stronger password (6+ characters).','auth/invalid-email':'Enter a valid email.','auth/network-request-failed':'No network connection.','auth/operation-not-allowed':'Enable Email/Password sign-in in the Firebase console.','permission-denied':'Access denied. Publish the Firestore rules.','resource-exhausted':'Free plan quota reached. Try again later.'}[e.code]||e.message);
+const status=()=>!navigator.onLine?'Offline: changes not confirmed':pending?'Saving…':'Synced';
+const paint=()=>{const e=$('#sync');if(e)e.textContent=status()};
+addEventListener('online',paint);addEventListener('offline',paint);
+addEventListener('beforeunload',e=>{if(pending)e.preventDefault()});
+
+/* Writes: success is reported only after Firestore confirms */
+async function commit(ops,msg){
+ pending++;paint();
+ try{
+  if(msg){const t=Date.now();ops.push(['set',ref('activity',newId('activity')),{m:msg,t}])}
+  for(let i=0;i<ops.length;i+=10){const b=F.writeBatch(db);ops.slice(i,i+10).forEach(([k,r,d])=>k==='del'?b.delete(r):b.set(r,d,{merge:true}));await b.commit()}
+  if(msg)toast(msg);
+  return true;
+ }catch(e){toast('Not saved. '+why(e),true);return false}
+ finally{pending--;paint()}
+}
+
+const get=id=>S.items.find(i=>i.id===id);
+const kids=p=>S.items.filter(i=>(get(i.parent)?i.parent:null)===p).sort((a,b)=>a.order-b.order);
+const tree=id=>[get(id),...kids(id).flatMap(k=>tree(k.id))];
+const taken=(name,parent,id)=>kids(parent).some(i=>i.id!==id&&i.name.toLowerCase()===name.toLowerCase());
+const safeImg=d=>/^data:image\/(png|jpeg|webp);base64,[\w+/=]+$/.test(d||'')?d:'';
+const pic=(id,name,c='#2d7dff')=>{const d=safeImg(S.logos.find(l=>l.id===id)?.data);return d?`<img class="logo" src="${d}" alt="">`:`<span class="logo" style="background:${esc(c)}33">${esc((name||'R')[0].toUpperCase())}</span>`};
+const brand=()=>S?.cfg.logo&&S.logos.some(l=>l.id===S.cfg.logo)?pic(S.cfg.logo):`<img class="logo" src="rizka-logo.png" alt="" onerror="this.outerHTML='<span class=&quot;logo pri&quot;>R</span>'">`;
+
+/* Images */
+const readURL=b=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(b)});
+async function toLogo(file){
+ if(!/^image\/(png|jpeg|webp)$/.test(file.type))throw Error('Use a PNG, JPG or WebP image.');
+ if(file.size>8e6)throw Error('Image must be under 8 MB.');
+ let data=await readURL(file);const img=new Image();img.src=data;await img.decode();
+ let w=img.naturalWidth,h=img.naturalHeight,max=1024;
+ while(data.length>700000){const k=Math.min(1,max/Math.max(w,h)),c=document.createElement('canvas');c.width=Math.max(1,w*k|0);c.height=Math.max(1,h*k|0);c.getContext('2d').drawImage(img,0,0,c.width,c.height);data=c.toDataURL('image/webp',.9);max*=.8;if(data.length<=700000){w=c.width;h=c.height}}
+ return{data,w,h,bytes:Math.round((data.length-data.indexOf(',')-1)*.75),name:file.name.replace(/\.\w+$/,'').slice(0,60)};
+}
+
+/* Dialogs */
+function dialog(title,body,ok,label='Save'){
+ const d=$('#dlg');d.innerHTML=`<form method="dialog"><h2>${title}</h2>${body}<div class="row" style="justify-content:flex-end;margin-top:14px"><button type="button" class="cancel">Cancel</button><button class="pri" value="ok">${label}</button></div></form>`;
+ const f=d.firstChild;
+ f.querySelector('.cancel').onclick=()=>d.close();
+ f.onsubmit=async e=>{e.preventDefault();const b=e.submitter||f.querySelector('.pri');b.disabled=true;
+  try{if(await ok(f)!==false)d.close()}catch(x){toast(x.message,true)}b.disabled=false};
+ const file=f.querySelector('[type=file]');
+ if(file)file.onchange=async()=>{try{const l=await toLogo(file.files[0]);f.querySelector('.prev').src=l.data}catch(x){file.value='';toast(x.message,true)}};
+ d.showModal();
+}
+const ask=(text,fn,label='Delete')=>dialog('Please confirm',`<p>${text}</p>`,()=>{fn()},label);
+const fileField=src=>`<label>Logo file (PNG, JPG, WebP)<input type="file" name="file" accept="image/png,image/jpeg,image/webp"></label><img class="big prev" alt="" src="${safeImg(src)}">`;
+const options=(list,sel,none)=>`<option value="">${none}</option>`+list.map(o=>`<option value="${o.id}" ${o.id===sel?'selected':''}>${esc(o.name)}</option>`).join('');
+
+function itemForm(id,parent=null){
+ const it=id?get(id):null;if(it)parent=get(it.parent)?it.parent:null;
+ const type=it?.type||(parent?TYPES[Math.min(TYPES.indexOf(get(parent).type)+1,4)]:'company');
+ const banned=it?new Set(tree(id).map(i=>i.id)):new Set();
+ dialog(it?'Edit item':'New item',`<label>Name<input name="nm" required maxlength="80" value="${esc(it?.name)}"></label>
+ <label>Type<select name="type">${TYPES.map(t=>`<option ${t===type?'selected':''}>${t}</option>`).join('')}</select></label>
+ <label>Inside<select name="parent">${options(S.items.filter(i=>!banned.has(i.id)),parent,'Top level')}</select></label>
+ <label>Color<input type="color" name="color" value="${esc(it?.color||'#2d7dff')}"></label>
+ <label>Logo from library<select name="logo">${options(S.logos,it?.logo,'None')}</select></label>${fileField()}`,async f=>{
+  const name=f.nm.value.trim(),p=f.parent.value||null;
+  if(!name){toast('Enter a name.',true);return false}
+  if(taken(name,p,id)){toast('That name already exists at this level.',true);return false}
+  const ops=[];let logo=f.logo.value||null;
+  if(f.file.files[0]){logo=newId('logos');ops.push(['set',ref('logos',logo),await toLogo(f.file.files[0])])}
+  const moved=!it||p!==(get(it.parent)?it.parent:null);
+  ops.push(['set',ref('items',id||newId('items')),{name,type:f.type.value,parent:p,color:f.color.value,logo,updated:Date.now(),...(moved?{order:Date.now()}:{})}]);
+  commit(ops,(it?'Updated ':'Created ')+name);
+ });
+}
+function logoForm(id){
+ const l=S.logos.find(x=>x.id===id);
+ dialog(l?'Edit logo':'Upload logo',`<label>Name<input name="nm" maxlength="60" value="${esc(l?.name)}" placeholder="Uses the file name if empty"></label>
+ <label>Assign to<select name="to">${options(S.items,'','No change')}</select></label>${fileField(l?.data)}`,async f=>{
+  const file=f.file.files[0];if(!l&&!file){toast('Choose an image.',true);return false}
+  const data=file?await toLogo(file):{};const name=f.nm.value.trim()||data.name||l.name,key=id||newId('logos');
+  if(S.logos.some(x=>x.id!==key&&x.name.toLowerCase()===name.toLowerCase())){toast('A logo with that name exists.',true);return false}
+  const ops=[['set',ref('logos',key),{...data,name}]];
+  if(f.to.value)ops.push(['set',ref('items',f.to.value),{logo:key,updated:Date.now()}]);
+  commit(ops,(l?'Saved logo ':'Uploaded logo ')+name);
+ });
+}
+function duplicate(id){
+ const src=get(id),map={},ops=[];let name=src.name+' (copy)',n=2;
+ while(taken(name,get(src.parent)?src.parent:null))name=`${src.name} (copy ${n++})`;
+ tree(id).forEach(i=>{const{id:old,...d}=i;map[old]=newId('items');ops.push(['set',ref('items',map[old]),{...d,updated:Date.now(),...(old===id?{name,order:d.order+.5}:{parent:map[d.parent]})}])});
+ commit(ops,'Duplicated '+src.name);
+}
+function move(target,where){
+ const a=get(drag),t=get(target);drag=null;
+ if(!a||!t||tree(a.id).includes(t))return toast('An item cannot move inside itself.',true);
+ const p=where==='in'?t.id:get(t.parent)?t.parent:null;
+ if(taken(a.name,p,a.id))return toast('That name already exists there.',true);
+ const list=kids(p).filter(i=>i!==a);
+ list.splice(where==='in'?list.length:list.indexOf(t)+(where==='after'),0,a);
+ commit(list.map((i,n)=>['set',ref('items',i.id),i===a?{order:n,parent:p,updated:Date.now()}:{order:n}]),'Moved '+a.name);
+}
+
+/* Views */
+const empty=(t,b='')=>`<div class="card empty"><p>${t}</p>${b}</div>`;
+const addBtn='<button class="pri" data-a="add">New item</button>';
+const match=i=>(i.name+' '+i.type).toLowerCase().includes(q.toLowerCase());
+function nodes(p){return kids(p).filter(i=>!q||tree(i.id).some(match)).map(i=>{const k=kids(i.id).length,open=q||!closed.has(i.id);
+ return `<div class="node" draggable="true" data-id="${i.id}" style="border-left-color:${esc(i.color)}"><button data-a="toggle" aria-label="Expand or collapse" ${k?'':'disabled'}>${k&&open?'▾':'▸'}</button>${pic(i.logo,i.name,i.color)}<div class="nm"><b>${esc(i.name)}</b><br><small>${esc(i.type)}${k?`, ${k} inside`:''}</small></div><button data-a="child">Add</button><button data-a="edit">Edit</button><button data-a="dup">Duplicate</button><button class="bad" data-a="del">Delete</button></div>${open?`<div class="kids">${nodes(i.id)}</div>`:''}`}).join('')}
+const views={
+dash(){const count=t=>S.items.filter(i=>i.type===t).length;
+ const recent=[...S.items].sort((a,b)=>b.updated-a.updated).slice(0,6);
+ return `<div class="grid">${[['Companies',count('company')],['Divisions',count('division')],['Departments',count('department')],['Categories',count('category')],['Subcategories',count('subcategory')],['Uploaded logos',S.logos.length]].map(([n,v])=>`<div class="card"><div class="num">${v}</div>${n}</div>`).join('')}</div>
+ <div class="card row">${addBtn}<button data-a="upload">Upload logo</button><button data-go="tree">Open hierarchy</button></div>
+ ${S.items.length?`<div class="card"><h2>Hierarchy overview</h2>${kids(null).map(i=>`<p class="row">${pic(i.logo,i.name,i.color)}<b>${esc(i.name)}</b><small>${tree(i.id).length-1} items inside</small></p>`).join('')}</div>
+ <div class="card"><h2>Recently updated</h2>${recent.map(i=>`<div>${esc(i.name)} <small>${new Date(i.updated).toLocaleString()}</small></div>`).join('')}</div>`:empty('Your workspace is empty. Create your first company to begin.')}
+ <div class="card"><h2>Recent activity</h2>${S.activity.map(a=>`<div>${esc(a.m)} <small>${new Date(a.t).toLocaleString()}</small></div>`).join('')||'<small>No activity yet.</small>'}</div>`},
+tree(){return `<div class="row card">${addBtn}<button data-a="expand">Expand all</button><button data-a="collapse">Collapse all</button><input id="q" type="search" placeholder="Search by name or type" value="${esc(q)}"></div><small>Drag onto an item to nest it, or onto its top or bottom edge to reorder. On touch screens, use Edit to move.</small>${nodes(null)||empty(q?'No matches.':'No items yet.')}`},
+logos(){const l=S.logos.filter(x=>x.name.toLowerCase().includes(q.toLowerCase()));
+ return `<div class="row card"><button class="pri" data-a="upload">Upload logo</button><input id="q" type="search" placeholder="Search logos" value="${esc(q)}"></div><div class="grid">${l.map(x=>`<div class="card" data-id="${x.id}"><img class="big" src="${safeImg(x.data)}" alt="${esc(x.name)}"><b>${esc(x.name)}</b><br><small>${+x.w} × ${+x.h}, ${Math.ceil(x.bytes/1024)} KB</small><div class="row"><button data-a="elogo">Edit or replace</button><button class="bad" data-a="dlogo">Delete</button></div></div>`).join('')}</div>${l.length?'':empty('No logos found.')}`},
+set(){return `<form class="card" id="prefs"><h2>Workspace</h2><label>Company name<input name="nm" maxlength="60" value="${esc(S.cfg.name||'RizKa')}"></label>
+ <label>Main logo<select name="logo">${options(S.logos,S.cfg.logo,'rizka-logo.png (default)')}</select></label>
+ <label>Theme<select name="theme"><option value="dark">Dark</option><option value="light" ${S.cfg.theme==='light'?'selected':''}>Light</option></select></label>
+ <label>Accent color<input type="color" name="ac" value="${esc(S.cfg.ac||'#2d7dff')}"></label><button class="pri">Save settings</button></form>
+ <div class="card"><h2>Connection</h2>Firebase project: ${firebaseConfig.projectId}<br>Status: ${status()}</div>
+ <div class="card"><h2>Account</h2><p>${esc(auth.currentUser.email)}</p><div class="row"><button data-a="pw">Email a password reset</button><button data-a="out">Sign out</button></div></div>
+ <div class="card"><h2>Data</h2><div class="row"><button data-a="export">Export backup (JSON)</button><button class="bad" data-a="reset">Reset workspace</button></div></div>`}
+};
+function render(){
+ if(!uid)return;
+ if(S.got.size<4){$('#app').innerHTML='<div class="auth">'+'<div class="sk card"></div>'.repeat(3)+'</div>';return}
+ if(page==='set'&&$('#prefs')?.contains(document.activeElement))return;
+ const typing=document.activeElement?.id==='q',name=S.cfg.name||'RizKa';
+ document.documentElement.classList.toggle('light',S.cfg.theme==='light');
+ document.documentElement.style.setProperty('--ac',S.cfg.ac||'#2d7dff');
+ document.title=name+' Company Manager';
+ $('link[rel=icon]').href=safeImg(S.logos.find(l=>l.id===S.cfg.logo)?.data)||'rizka-logo.png';
+ $('#app').innerHTML=`<div class="app"><aside><div class="brand">${brand()}<span>${esc(name)}</span></div>${Object.entries(NAV).map(([k,v])=>`<button data-go="${k}" class="${k===page?'on':''}">${v}</button>`).join('')}</aside><main><header><div class="row">${brand()}<h1>${NAV[page]}</h1></div><small id="sync" role="status">${status()}</small></header>${views[page]()}</main></div>`;
+ if(typing){const e=$('#q');e.focus();e.setSelectionRange(q.length,q.length)}
+}
+
+const actions={
+ add:()=>itemForm(),child:id=>itemForm(null,id),edit:id=>itemForm(id),dup:duplicate,upload:()=>logoForm(),elogo:logoForm,
+ toggle:id=>{closed.has(id)?closed.delete(id):closed.add(id);render()},
+ expand:()=>{closed.clear();render()},collapse:()=>{S.items.forEach(i=>closed.add(i.id));render()},
+ del:id=>{const t=tree(id);ask(`Delete <b>${esc(get(id).name)}</b> and ${t.length-1} nested item(s)? This cannot be undone.`,()=>commit(t.map(i=>['del',ref('items',i.id)]),'Deleted '+t[0].name))},
+ dlogo:id=>ask('Delete this logo? Items using it will show their initial instead.',()=>commit([...S.items.filter(i=>i.logo===id).map(i=>['set',ref('items',i.id),{logo:null}]),['del',ref('logos',id)]],'Deleted a logo')),
+ out:()=>A.signOut(auth),
+ pw:()=>A.sendPasswordResetEmail(auth,auth.currentUser.email).then(()=>toast('Reset email sent.'),e=>toast(why(e),true)),
+ export:()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({items:S.items,logos:S.logos,settings:S.cfg},null,1)],{type:'application/json'}));a.download='rizka-backup.json';a.click()},
+ reset:()=>dialog('Reset workspace','<p>This permanently deletes all items, logos, activity and settings. Type RESET to confirm.</p><input name="c" required pattern="RESET">',async()=>{
+  pending++;paint();
+  try{const ops=[['del',cfgRef()]];for(const n of['items','logos','activity'])(await F.getDocsFromServer(col(n))).forEach(d=>ops.push(['del',d.ref]));if(await commit(ops))toast('Reset finished.')}
+  catch(e){toast('Reset failed. '+why(e),true)}
+  pending--;paint();
+ },'Reset')
+};
+document.onclick=e=>{const go=e.target.closest('[data-go]'),b=e.target.closest('[data-a]');
+ if(go){page=go.dataset.go;q='';document.activeElement.blur();render()}
+ else if(b)actions[b.dataset.a](b.closest('[data-id]')?.dataset.id)};
+document.oninput=e=>{if(e.target.id==='q'){q=e.target.value;render()}};
+document.addEventListener('submit',e=>{if(e.target.id!=='prefs')return;e.preventDefault();const f=e.target;document.activeElement.blur();
+ commit([['set',cfgRef(),{name:f.nm.value.trim()||'RizKa',logo:f.logo.value||null,theme:f.theme.value,ac:f.ac.value}]],'Settings saved')});
+const clear=()=>document.querySelectorAll('[class*=drop-]').forEach(n=>n.classList.remove('drop-in','drop-before','drop-after'));
+const zone=(e,n)=>{const r=n.getBoundingClientRect(),y=(e.clientY-r.top)/r.height;return y<.25?'before':y>.75?'after':'in'};
+document.ondragstart=e=>{const n=e.target.closest?.('.node');if(n){drag=n.dataset.id;e.dataTransfer.setData('text',drag)}};
+document.ondragover=e=>{const n=e.target.closest?.('.node');clear();if(n&&drag){e.preventDefault();n.classList.add('drop-'+zone(e,n))}};
+document.ondrop=e=>{e.preventDefault();const n=e.target.closest?.('.node');clear();if(n&&drag)move(n.dataset.id,zone(e,n))};
+document.ondragend=()=>{drag=null;clear()};
+
+function login(){
+ document.documentElement.classList.remove('light');
+ $('#app').innerHTML=`<form class="auth card" id="login"><center>${brand()}<h1>RizKa Company Manager</h1><p class="mut">Sign in, or create your account for first-time setup.</p></center><label>Email<input type="email" name="em" required autocomplete="username"></label><label>Password<input type="password" name="pw" required minlength="6" autocomplete="current-password"></label><div class="row"><button class="pri" value="in">Sign in</button><button value="up">Create account</button><button type="button" id="forgot">Forgot password</button></div></form>`;
+ const f=$('#login');
+ f.onsubmit=async e=>{e.preventDefault();const fn=e.submitter?.value==='up'?A.createUserWithEmailAndPassword:A.signInWithEmailAndPassword;try{await fn(auth,f.em.value,f.pw.value)}catch(x){toast(why(x),true)}};
+ $('#forgot').onclick=()=>f.em.value?A.sendPasswordResetEmail(auth,f.em.value).then(()=>toast('If that account exists, a reset email was sent.'),x=>toast(why(x),true)):toast('Enter your email first.',true);
+}
+A.onAuthStateChanged(auth,user=>{
+ unsub.forEach(u=>u());unsub=[];$('#dlg').close();S=fresh();uid=user?.uid;page='dash';q='';
+ if(!uid)return login();
+ render();
+ const fail=e=>{toast(why(e),true);$('#app').innerHTML=`<div class="auth card"><p>${esc(why(e))}</p><button data-a="out">Sign out</button></div>`};
+ const watch=(key,target,read)=>unsub.push(F.onSnapshot(target,s=>{S[key]=read(s);S.got.add(key);render()},fail));
+ const docs=s=>s.docs.map(d=>({...d.data(),id:d.id}));
+ watch('items',col('items'),docs);watch('logos',col('logos'),docs);
+ watch('activity',F.query(col('activity'),F.orderBy('t','desc'),F.limit(15)),docs);
+ watch('cfg',cfgRef(),s=>s.data()||{});
+});
+</script></body></html>
