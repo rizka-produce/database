@@ -44,10 +44,10 @@ try{indexedDB.deleteDatabase('rizka-company-manager')}catch{}
 
 const app=A.initializeApp(firebaseConfig),auth=A.getAuth(app),db=F.getFirestore(app);
 const TYPES=['company','division','department','category','subcategory'];
-const NAV={dash:'Dashboard',tree:'Hierarchy',logos:'Logo library',set:'Settings'};
+const NAV={dash:'Dashboard',tree:'Hierarchy',logos:'Logo library',acc:'Passwords',set:'Settings'};
 let S,uid,unsub=[],page='dash',q='',pending=0,drag=null;
 const closed=new Set();
-const fresh=()=>({items:[],logos:[],activity:[],cfg:{},got:new Set()});
+const fresh=()=>({items:[],logos:[],activity:[],cfg:{},accounts:[],vault:{},got:new Set()});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const col=n=>F.collection(db,'users',uid,n),ref=(n,id)=>F.doc(db,'users',uid,n,id),newId=n=>F.doc(col(n)).id,cfgRef=()=>ref('meta','settings');
 const toast=(m,bad)=>{const d=document.createElement('div');d.textContent=m;if(bad)d.className='bad';$('#toast').append(d);setTimeout(()=>d.remove(),4500)};
@@ -150,13 +150,57 @@ function move(target,where){
  commit(list.map((i,n)=>['set',ref('items',i.id),i===a?{order:n,parent:p,updated:Date.now()}:{order:n}]),'Moved '+a.name);
 }
 
+/* Password vault: encrypted in the browser; the key is never stored */
+let KEY=null,sec='';
+const b64=u=>btoa(String.fromCharCode(...u)),un=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+const derive=async(pass,salt)=>crypto.subtle.deriveKey({name:'PBKDF2',salt:un(salt),iterations:600000,hash:'SHA-256'},await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+const enc=async(text,key)=>{const iv=crypto.getRandomValues(new Uint8Array(12));return{iv:b64(iv),ct:b64(new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(text))))}};
+const dec=async(o,key)=>new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un(o.iv)},key,un(o.ct)));
+const vaultRef=()=>ref('meta','vault');
+function unlock(){
+ const has=!!S.vault.salt;
+ dialog(has?'Unlock passwords':'Create a master passphrase',`${has?'':'<p class="mut">This protects your saved passwords. It cannot be recovered if you forget it.</p>'}<label>Master passphrase<input type="password" name="p" required minlength="8"></label>${has?'':'<label>Repeat it<input type="password" name="p2" required></label>'}`,async f=>{
+  if(has){const key=await derive(f.p.value,S.vault.salt);try{await dec(S.vault.check,key)}catch{toast('Wrong passphrase.',true);return false}KEY=key}
+  else{
+   if(f.p.value!==f.p2.value){toast('The two entries do not match.',true);return false}
+   if((await F.getDocFromServer(vaultRef())).exists())throw Error('A passphrase already exists. Reload the page.');
+   const salt=b64(crypto.getRandomValues(new Uint8Array(16))),key=await derive(f.p.value,salt);
+   if(!await commit([['set',vaultRef(),{salt,check:await enc('ok',key)}]],'Passphrase created'))return false;
+   KEY=key}
+  render();
+ },has?'Unlock':'Create');
+}
+function accForm(id){
+ if(!KEY)return unlock();
+ const a=S.accounts.find(x=>x.id===id);
+ dialog(a?'Edit email and password':'New email and password',`<label>Section<select name="item" required>${options(S.items,a?.item||sec,'Choose a section')}</select></label>
+ <label>Name<input name="t" required maxlength="80" value="${esc(a?.title)}" placeholder="What is it for?"></label>
+ <label>Email<input type="email" name="em" required maxlength="200" value="${esc(a?.email)}" autocomplete="off"></label>
+ <label>Password${a?' (leave empty to keep it)':''}<input type="password" name="pw" maxlength="200" autocomplete="new-password" ${a?'':'required'}></label>`,async f=>{
+  const d={item:f.item.value,title:f.t.value.trim(),email:f.em.value.trim(),updated:Date.now()};
+  if(f.pw.value)d.pw=await enc(f.pw.value,KEY);
+  commit([['set',ref('accounts',id||newId('accounts')),d]],'Saved '+d.title);
+ });
+}
+async function reveal(id,copy){
+ if(!KEY)return unlock();
+ const a=S.accounts.find(x=>x.id===id);
+ try{const p=await dec(a.pw,KEY);
+  if(copy){await navigator.clipboard.writeText(p);toast('Password copied.')}
+  else dialog(esc(a.title),`<label>Password<input readonly value="${esc(p)}"></label>`,()=>{},'Done')
+ }catch{toast('Could not read this password.',true)}
+}
+
 /* Views */
 const empty=(t,b='')=>`<div class="card empty"><p>${t}</p>${b}</div>`;
 const addBtn='<button class="pri" data-a="add">New item</button>';
 const match=i=>(i.name+' '+i.type).toLowerCase().includes(q.toLowerCase());
 function nodes(p){return kids(p).filter(i=>!q||tree(i.id).some(match)).map(i=>{const k=kids(i.id).length,open=q||!closed.has(i.id);
- return `<div class="node" draggable="true" data-id="${i.id}" style="border-left-color:${esc(i.color)}"><button data-a="toggle" aria-label="Expand or collapse" ${k?'':'disabled'}>${k&&open?'▾':'▸'}</button>${pic(i.logo,i.name,i.color)}<div class="nm"><b>${esc(i.name)}</b><br><small>${esc(i.type)}${k?`, ${k} inside`:''}</small></div><button data-a="child">Add</button><button data-a="edit">Edit</button><button data-a="dup">Duplicate</button><button class="bad" data-a="del">Delete</button></div>${open?`<div class="kids">${nodes(i.id)}</div>`:''}`}).join('')}
+ return `<div class="node" draggable="true" data-id="${i.id}" style="border-left-color:${esc(i.color)}"><button data-a="toggle" aria-label="Expand or collapse" ${k?'':'disabled'}>${k&&open?'▾':'▸'}</button>${pic(i.logo,i.name,i.color)}<div class="nm"><b>${esc(i.name)}</b><br><small>${esc(i.type)}${k?`, ${k} inside`:''}</small></div><button data-a="child">Add</button><button data-a="vault">Passwords</button><button data-a="edit">Edit</button><button data-a="dup">Duplicate</button><button class="bad" data-a="del">Delete</button></div>${open?`<div class="kids">${nodes(i.id)}</div>`:''}`}).join('')}
 const views={
+acc(){const l=S.accounts.filter(a=>(!sec||a.item===sec)&&(a.title+' '+a.email+' '+(get(a.item)?.name||'')).toLowerCase().includes(q.toLowerCase()));
+ return `<div class="row card"><button class="pri" data-a="addacc">Add email and password</button><button data-a="lock">${KEY?'Lock':'Unlock'}</button><select id="sec" aria-label="Section">${options(S.items,sec,'All sections')}</select><input id="q" type="search" placeholder="Search name or email" value="${esc(q)}"></div>
+ ${l.map(a=>`<div class="card" data-id="${a.id}"><b>${esc(a.title)}</b> <small>${esc(get(a.item)?.name||'No section')}</small><p>${esc(a.email)}</p><div class="row"><button data-a="show">Show password</button><button data-a="copy">Copy password</button><button data-a="eacc">Edit</button><button class="bad" data-a="dacc">Delete</button></div></div>`).join('')||empty('No emails or passwords saved here yet.')}`},
 dash(){const count=t=>S.items.filter(i=>i.type===t).length;
  const recent=[...S.items].sort((a,b)=>b.updated-a.updated).slice(0,6);
  return `<div class="grid">${[['Companies',count('company')],['Divisions',count('division')],['Departments',count('department')],['Categories',count('category')],['Subcategories',count('subcategory')],['Uploaded logos',S.logos.length]].map(([n,v])=>`<div class="card"><div class="num">${v}</div>${n}</div>`).join('')}</div>
@@ -177,7 +221,7 @@ set(){return `<form class="card" id="prefs"><h2>Workspace</h2><label>Company nam
 };
 function render(){
  if(!uid)return;
- if(S.got.size<4){$('#app').innerHTML='<div class="auth">'+'<div class="sk card"></div>'.repeat(3)+'</div>';return}
+ if(S.got.size<6){$('#app').innerHTML='<div class="auth">'+'<div class="sk card"></div>'.repeat(3)+'</div>';return}
  if(page==='set'&&$('#prefs')?.contains(document.activeElement))return;
  const typing=document.activeElement?.id==='q',name=S.cfg.name||'RizKa';
  document.documentElement.classList.toggle('light',S.cfg.theme==='light');
@@ -189,25 +233,28 @@ function render(){
 }
 
 const actions={
+ vault:id=>{sec=id;page='acc';q='';render()},addacc:()=>accForm(),eacc:accForm,show:id=>reveal(id),copy:id=>reveal(id,true),
+ lock:()=>{if(KEY){KEY=null;render()}else unlock()},
+ dacc:id=>ask('Delete this saved email and password? This cannot be undone.',()=>commit([['del',ref('accounts',id)]],'Deleted an entry')),
  add:()=>itemForm(),child:id=>itemForm(null,id),edit:id=>itemForm(id),dup:duplicate,upload:()=>logoForm(),elogo:logoForm,
  toggle:id=>{closed.has(id)?closed.delete(id):closed.add(id);render()},
  expand:()=>{closed.clear();render()},collapse:()=>{S.items.forEach(i=>closed.add(i.id));render()},
- del:id=>{const t=tree(id);ask(`Delete <b>${esc(get(id).name)}</b> and ${t.length-1} nested item(s)? This cannot be undone.`,()=>commit(t.map(i=>['del',ref('items',i.id)]),'Deleted '+t[0].name))},
+ del:id=>{const t=tree(id);ask(`Delete <b>${esc(get(id).name)}</b> and ${t.length-1} nested item(s), with their saved emails and passwords? This cannot be undone.`,()=>commit([...S.accounts.filter(a=>t.some(i=>i.id===a.item)).map(a=>['del',ref('accounts',a.id)]),...t.map(i=>['del',ref('items',i.id)])],'Deleted '+t[0].name))},
  dlogo:id=>ask('Delete this logo? Items using it will show their initial instead.',()=>commit([...S.items.filter(i=>i.logo===id).map(i=>['set',ref('items',i.id),{logo:null}]),['del',ref('logos',id)]],'Deleted a logo')),
  out:()=>A.signOut(auth),
  pw:()=>A.sendPasswordResetEmail(auth,auth.currentUser.email).then(()=>toast('Reset email sent.'),e=>toast(why(e),true)),
- export:()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({items:S.items,logos:S.logos,settings:S.cfg},null,1)],{type:'application/json'}));a.download='rizka-backup.json';a.click()},
- reset:()=>dialog('Reset workspace','<p>This permanently deletes all items, logos, activity and settings. Type RESET to confirm.</p><input name="c" required pattern="RESET">',async()=>{
+ export:()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({items:S.items,logos:S.logos,settings:S.cfg,accounts:S.accounts,vault:S.vault},null,1)],{type:'application/json'}));a.download='rizka-backup.json';a.click()},
+ reset:()=>dialog('Reset workspace','<p>This permanently deletes all items, logos, saved emails and passwords, activity and settings. Type RESET to confirm.</p><input name="c" required pattern="RESET">',async()=>{
   pending++;paint();
-  try{const ops=[['del',cfgRef()]];for(const n of['items','logos','activity'])(await F.getDocsFromServer(col(n))).forEach(d=>ops.push(['del',d.ref]));if(await commit(ops))toast('Reset finished.')}
+  try{const ops=[['del',cfgRef()],['del',vaultRef()]];for(const n of['items','logos','activity','accounts'])(await F.getDocsFromServer(col(n))).forEach(d=>ops.push(['del',d.ref]));if(await commit(ops))toast('Reset finished.')}
   catch(e){toast('Reset failed. '+why(e),true)}
   pending--;paint();
  },'Reset')
 };
 document.onclick=e=>{const go=e.target.closest('[data-go]'),b=e.target.closest('[data-a]');
- if(go){page=go.dataset.go;q='';document.activeElement.blur();render()}
+ if(go){page=go.dataset.go;q='';sec='';document.activeElement.blur();render()}
  else if(b)actions[b.dataset.a](b.closest('[data-id]')?.dataset.id)};
-document.oninput=e=>{if(e.target.id==='q'){q=e.target.value;render()}};
+document.oninput=e=>{if(e.target.id==='sec'){sec=e.target.value;render()}if(e.target.id==='q'){q=e.target.value;render()}};
 document.addEventListener('submit',e=>{if(e.target.id!=='prefs')return;e.preventDefault();const f=e.target;document.activeElement.blur();
  commit([['set',cfgRef(),{name:f.nm.value.trim()||'RizKa',logo:f.logo.value||null,theme:f.theme.value,ac:f.ac.value}]],'Settings saved')});
 const clear=()=>document.querySelectorAll('[class*=drop-]').forEach(n=>n.classList.remove('drop-in','drop-before','drop-after'));
@@ -225,7 +272,7 @@ function login(){
  $('#forgot').onclick=()=>f.em.value?A.sendPasswordResetEmail(auth,f.em.value).then(()=>toast('If that account exists, a reset email was sent.'),x=>toast(why(x),true)):toast('Enter your email first.',true);
 }
 A.onAuthStateChanged(auth,user=>{
- unsub.forEach(u=>u());unsub=[];$('#dlg').close();S=fresh();uid=user?.uid;page='dash';q='';
+ unsub.forEach(u=>u());unsub=[];$('#dlg').close();S=fresh();KEY=null;sec='';uid=user?.uid;page='dash';q='';
  if(!uid)return login();
  render();
  const fail=e=>{toast(why(e),true);$('#app').innerHTML=`<div class="auth card"><p>${esc(why(e))}</p><button data-a="out">Sign out</button></div>`};
@@ -234,5 +281,7 @@ A.onAuthStateChanged(auth,user=>{
  watch('items',col('items'),docs);watch('logos',col('logos'),docs);
  watch('activity',F.query(col('activity'),F.orderBy('t','desc'),F.limit(15)),docs);
  watch('cfg',cfgRef(),s=>s.data()||{});
+ watch('accounts',col('accounts'),docs);
+ watch('vault',vaultRef(),s=>{if(!s.exists())KEY=null;return s.data()||{}});
 });
 </script></body></html>
